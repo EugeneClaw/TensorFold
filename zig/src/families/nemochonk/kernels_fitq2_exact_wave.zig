@@ -60,7 +60,7 @@ pub fn encodeDecGemv(p: *const ExactPipelines, e: mtl.ComputeEncoder, op: DecOp,
     const do_rot = (op.w.rot_out == 128);
     const y_tgt = if (do_rot) op.es.y_raw.at(op.y_off) else op.dst;
     const sk = pickSplitK(op.w.n, op.w.k);
-    const a = ExactArgs{ .m = rows, .n = op.w.n, .k = op.w.k, .code = op.w.code, .slices = slices, .split_k = sk, .dst_stride = if (do_rot) op.w.n else op.y_stride, .col_off = if (do_rot) 0 else op.col_off, .has_so = if (do_rot) 0 else @intFromBool(op.w.out_signs != null), .out_f32 = if (do_rot) 1 else @intFromBool(op.out_f32), .flags = if (do_rot) 16 else 0 };
+    const a = ExactArgs{ .m = rows, .n = op.w.n, .k = op.w.k, .code = op.w.code, .slices = slices, .split_k = sk, .dst_stride = if (do_rot) op.w.n else op.y_stride, .col_off = if (do_rot) 0 else op.col_off, .has_so = if (do_rot) 0 else @intFromBool(op.w.out_signs != null), .out_f32 = if (do_rot) 1 else @intFromBool(op.out_f32), .flags = (if (do_rot) @as(u32, 16) else 0) | 32 };
     e.setPipeline(if (op.w.code == 14) p.dec_fq6 else p.dec_fq5);
     e.setBuffer(op.w.streams.buf, op.w.streams.off, 0);
     e.setBuffer(op.w.s_row.buf, op.w.s_row.off, 1);
@@ -112,7 +112,7 @@ pub fn encodeDecPeelFb(p: *const ExactPipelines, e: mtl.ComputeEncoder, op: DecO
     const do_rot = (op.w.rot_out == 128);
     const y_tgt = if (do_rot) op.es.y_raw.at(op.y_off) else op.dst;
     const sk = pickSplitK(op.w.n, op.w.k);
-    const a = ExactArgs{ .m = rows, .n = op.w.n, .k = op.w.k, .code = op.w.code, .slices = slices, .split_k = sk, .dst_stride = if (do_rot) op.w.n else op.y_stride, .col_off = if (do_rot) 0 else op.col_off, .has_so = if (do_rot) 0 else @intFromBool(op.w.out_signs != null), .out_f32 = if (do_rot) 1 else @intFromBool(op.out_f32), .flags = if (do_rot) 16 else 0 };
+    const a = ExactArgs{ .m = rows, .n = op.w.n, .k = op.w.k, .code = op.w.code, .slices = slices, .split_k = sk, .dst_stride = if (do_rot) op.w.n else op.y_stride, .col_off = if (do_rot) 0 else op.col_off, .has_so = if (do_rot) 0 else @intFromBool(op.w.out_signs != null), .out_f32 = if (do_rot) 1 else @intFromBool(op.out_f32), .flags = (if (do_rot) @as(u32, 16) else 0) | 32 };
     e.setPipeline(p.apply_peel_dense);
     e.setBuffer(op.w.streams.buf, op.w.streams.off, 0);
     e.setBuffer(op.w.s_row.buf, op.w.s_row.off, 1);
@@ -152,7 +152,7 @@ pub fn encodeDecDirtyRot(p: *const ExactPipelines, e: mtl.ComputeEncoder, op: De
 
 pub fn encodeMoeDecGemv(p: *const ExactPipelines, e: mtl.ComputeEncoder, mw: *const MoeW, descs: mtl.Buffer, tids: Ref, y_out: Ref, a_in: ExactArgs, es: ExactScratch) void {
     var a = a_in;
-    a.flags |= 16;
+    a.flags |= 16 | 32;
     a.has_so = 0;
     a.out_f32 = 1;
     e.setPipeline(p.moe_dec_fq3p5);
@@ -258,19 +258,27 @@ pub fn moeChunk(
     es: ExactScratch,
 ) void {
     const pairs = rows * topk;
-    if (rows <= max_decode_rows or p.moe_nax_32_s4 == null) {
-        // Single parallel launch for ALL pairs (rows * topk) in BOTH GU (flags=8) and DN!
-        p.prepDense(e, lat_in, mw.shared_gu_sign_in, rows, mw.latent, mw.latent, 0.0, slices, true, es);
-        const sk_gu = ExactPipelines.pickMoeSplitK(mw.inter, mw.latent);
-        const a_g = ExactArgs{ .m = pairs, .n = mw.inter, .k = mw.latent, .code = 9, .slices = slices, .split_k = sk_gu, .dst_stride = mw.inter, .col_off = 0, .top_k = topk, .num_experts = mw.experts, .flags = 8 };
-        encodeMoeDecGemv(p, e, mw, mw.gu_descs, tids, es.tmp_gu, a_g, es);
-        sync(e);
-        p.encodeMoeGuReduceCr2Inline(e, mw, tids, pairs, topk, clamp_scale, slices, sk_gu, es, es.tmp_gu);
-        sync(e);
-        p.encodeRotEncDec(e, es.tmp_gu, null, pairs, mw.inter, mw.inter, 0.0, slices, es);
-        sync(e);
-        const a_d = ExactArgs{ .m = pairs, .n = mw.latent, .k = mw.inter, .code = 9, .slices = slices, .split_k = ExactPipelines.pickMoeSplitK(mw.latent, mw.inter), .dst_stride = mw.latent, .col_off = 0, .top_k = topk, .num_experts = mw.experts };
-        runMoePairDec(p, e, mw, mw.dn_descs, tids, xp_out, a_d, es);
+    if (rows <= max_decode_rows or p.moe_nax_32_s4 == null or p.nax_fq5_s4 == null) {
+        var r0: u32 = 0;
+        while (r0 < rows) {
+            const ch = @min(max_decode_rows, rows - r0);
+            const ch_pairs = ch * topk;
+            const l_ch = lat_in.at(@as(usize, r0) * mw.latent * 2);
+            const t_ch = tids.at(@as(usize, r0) * topk * 4);
+            const y_ch = xp_out.at(@as(usize, r0) * topk * mw.latent * 2);
+            p.prepDense(e, l_ch, mw.shared_gu_sign_in, ch, mw.latent, mw.latent, mw.code, 0.0, slices, true, es);
+            const sk_gu = ExactPipelines.pickMoeSplitK(mw.inter, mw.latent);
+            const a_g = ExactArgs{ .m = ch_pairs, .n = mw.inter, .k = mw.latent, .code = mw.code, .slices = slices, .split_k = sk_gu, .dst_stride = mw.inter, .col_off = 0, .top_k = topk, .num_experts = mw.experts, .flags = 8 };
+            encodeMoeDecGemv(p, e, mw, mw.gu_descs, t_ch, es.tmp_gu, a_g, es);
+            sync(e);
+            p.encodeMoeGuReduceCr2Inline(e, mw, t_ch, ch_pairs, topk, clamp_scale, slices, sk_gu, es, es.tmp_gu);
+            sync(e);
+            p.encodeRotEncDec(e, es.tmp_gu, null, ch_pairs, mw.inter, mw.inter, mw.code, 0.0, slices, es);
+            sync(e);
+            const a_d = ExactArgs{ .m = ch_pairs, .n = mw.latent, .k = mw.inter, .code = mw.code, .slices = slices, .split_k = ExactPipelines.pickMoeSplitK(mw.latent, mw.inter), .dst_stride = mw.latent, .col_off = 0, .top_k = topk, .num_experts = mw.experts };
+            runMoePairDec(p, e, mw, mw.dn_descs, t_ch, y_ch, a_d, es);
+            r0 += ch;
+        }
         return;
     }
     const avg_tpe: u32 = pairs / @max(mw.experts, 1);
@@ -348,7 +356,7 @@ pub fn moeChunk(
 
 pub fn runMoePairDec(p: *const ExactPipelines, e: mtl.ComputeEncoder, mw: *const MoeW, descs: mtl.Buffer, tids: Ref, y_out: Ref, a_in: ExactArgs, es: ExactScratch) void {
     var a = a_in;
-    a.flags |= 16;
+    a.flags |= 16 | 32;
     a.has_so = 0;
     a.out_f32 = 1;
     e.setPipeline(p.moe_dec_fq3p5);
@@ -368,30 +376,7 @@ pub fn runMoePairDec(p: *const ExactPipelines, e: mtl.ComputeEncoder, mw: *const
     e.setBuffer(es.xmid.buf, es.xmid.off, 13);
     e.dispatchGroups(mtl.Size.of((a.n + 63) / 64, a.split_k, a.m), mtl.Size.of(64, 1, 1));
     sync(e);
-    if (a.split_k > 1) {
-        p.encodeMoeDecReduceInline(e, mw, descs, tids, y_out, a_in, es, es.meta, es.x_fb, es.peel_list, es.peel_meta);
-        sync(e);
-    }
-    if (a.split_k > 1) {
-        e.setPipeline(p.moe_rot128_out_dirty);
-        e.setBuffer(es.y_raw.buf, es.y_raw.off, 0);
-        e.setBuffer(mw.s_slab, 0, 1);
-        e.setBuffer(descs, 0, 2);
-        e.setBuffer(tids.buf, tids.off, 3);
-        e.setBuffer(y_out.buf, y_out.off, 4);
-        e.setValue(a_in, 5);
-        e.setBuffer(es.meta.buf, es.meta.off, 6);
-        e.dispatchIndirect(es.ind.buf, es.ind.off + 64, mtl.Size.of(128, 1, 1));
-    } else {
-        e.setPipeline(p.moe_rot128_out);
-        e.setBuffer(es.y_raw.buf, es.y_raw.off, 0);
-        e.setBuffer(mw.s_slab, 0, 1);
-        e.setBuffer(descs, 0, 2);
-        e.setBuffer(tids.buf, tids.off, 3);
-        e.setBuffer(y_out.buf, y_out.off, 4);
-        e.setValue(a_in, 5);
-        e.dispatchGroups(mtl.Size.of(((a_in.n >> 7) + 3) / 4, a_in.m, 1), mtl.Size.of(128, 1, 1));
-    }
+    p.encodeMoeDecReduceInline(e, mw, descs, tids, y_out, a_in, es, es.meta, es.x_fb, es.peel_list, es.peel_meta);
     sync(e);
 }
 

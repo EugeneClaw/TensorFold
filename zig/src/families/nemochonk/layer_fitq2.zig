@@ -138,11 +138,11 @@ pub fn runGdp(m: *const weights.Model, x: Ctx, e: mtl.ComputeEncoder, gdp_idx: u
 
     var r0: u32 = 0;
     while (r0 < rows) {
-        const ch = @min(kf_ex.chunk_cap, rows - r0);
+        const ch = @min(ex.denseCap(), rows - r0);
         const x_ch = sc.ref("x_mixer").at(@as(usize, r0) * H * 2);
         const y_ch = sc.ref("qkvg").at(@as(usize, r0) * qkvg_stride * 2);
         const for_dec = (ch <= kf_ex.max_decode_rows) or (ex.nax_fq5_s4 == null);
-        ex.prepDense(e, x_ch, gw.wq.sign_in, ch, H, H, 0.0, sl, for_dec, es);
+        ex.prepDense(e, x_ch, gw.wq.sign_in, ch, H, H, gw.wq.code, 0.0, sl, for_dec, es);
         if (for_dec) {
             const p0: usize = 0;
             const p1: usize = p0 + kf_ex.ExactPipelines.decPartialBytes(ch, gw.wq);
@@ -239,11 +239,11 @@ pub fn runDsa(
 
     var r0: u32 = 0;
     while (r0 < rows) {
-        const ch = @min(kf_ex.chunk_cap, rows - r0);
+        const ch = @min(ex.denseCap(), rows - r0);
         const x_ch = sc.ref("x_mixer").at(@as(usize, r0) * H * 2);
         const y_ch = sc.ref("dsa_qkv").at(@as(usize, r0) * stride * 2);
         const for_dec = (ch <= kf_ex.max_decode_rows) or (ex.nax_fq5_s4 == null);
-        ex.prepDense(e, x_ch, dw.wq.sign_in, ch, H, H, 0.0, sl, for_dec, es);
+        ex.prepDense(e, x_ch, dw.wq.sign_in, ch, H, H, dw.wq.code, 0.0, sl, for_dec, es);
         if (for_dec) {
             const p0: usize = 0;
             const p1: usize = p0 + kf_ex.ExactPipelines.decPartialBytes(ch, dw.wq);
@@ -311,7 +311,7 @@ pub fn runDenseFfn(m: *const weights.Model, x: Ctx, e: mtl.ComputeEncoder, ffn_i
     const sl = exact_slices;
     var r0: u32 = 0;
     while (r0 < rows) {
-        const ch = @min(@as(u32, 2048), rows - r0);
+        const ch = @min(ex.denseCap(), rows - r0);
         const x_ch = sc.ref("x_ffn").at(@as(usize, r0) * c.hidden * 2);
         const act_ch = sc.ref("dense_act").at(@as(usize, r0) * c.dense_inter * 2);
         const out_ch = sc.ref("f_out").at(@as(usize, r0) * c.hidden * 2);
@@ -333,7 +333,7 @@ pub fn runMoe(m: *const weights.Model, x: Ctx, e: mtl.ComputeEncoder, moe_idx: u
 
     var r0: u32 = 0;
     while (r0 < rows) {
-        const ch = @min(@as(u32, kf_ex.chunk_cap), rows - r0);
+        const ch = @min(ex.moeCap(), rows - r0);
         const xs_ch = sc.ref("x_shortcut").at(@as(usize, r0) * c.hidden * 2);
         const xf_ch = sc.ref("x_ffn").at(@as(usize, r0) * c.hidden * 2);
         const rl_ch = sc.ref("rlogits").at(@as(usize, r0) * c.experts * 4);

@@ -11,9 +11,9 @@ const ExactScratch = ke.ExactScratch;
 const ExactPipelines = ke.ExactPipelines;
 const DecOp = ke.DecOp;
 
-pub fn encodeRotEncDec(p: *const ExactPipelines, e: mtl.ComputeEncoder, src: Ref, sign_in: ?Ref, rows: u32, src_stride: u32, k: u32, clamp_scale: f32, slices: u32, es: ExactScratch) void {
+pub fn encodeRotEncDec(p: *const ExactPipelines, e: mtl.ComputeEncoder, src: Ref, sign_in: ?Ref, rows: u32, src_stride: u32, k: u32, code: u32, clamp_scale: f32, slices: u32, es: ExactScratch) void {
     if (k > 7168) {
-        const a_f = ExactArgs{ .m = rows, .n = 0, .k = k, .code = 12, .slices = slices, .split_k = 1, .dst_stride = k, .col_off = 0, .src_stride = src_stride, .has_si = @intFromBool(sign_in != null), .flags = 1, .clamp_scale = clamp_scale };
+        const a_f = ExactArgs{ .m = rows, .n = 0, .k = k, .code = code, .slices = slices, .split_k = 1, .dst_stride = k, .col_off = 0, .src_stride = src_stride, .has_si = @intFromBool(sign_in != null), .flags = 1, .clamp_scale = clamp_scale };
         p.encodeRotOnly(e, src, sign_in, rows, src_stride, k, clamp_scale, slices, es);
         if (e.dispatchType() == .concurrent) e.barrier();
         e.setPipeline(p.encode_rows_dec_fast);
@@ -29,7 +29,7 @@ pub fn encodeRotEncDec(p: *const ExactPipelines, e: mtl.ComputeEncoder, src: Ref
         return;
     }
     const si = sign_in orelse es.dummy;
-    const a = ExactArgs{ .m = rows, .n = 0, .k = k, .code = if (sign_in == null or k == 1536) 9 else 12, .slices = slices, .split_k = 1, .dst_stride = k, .col_off = 0, .src_stride = src_stride, .has_si = @intFromBool(sign_in != null), .flags = 1, .clamp_scale = clamp_scale };
+    const a = ExactArgs{ .m = rows, .n = 0, .k = k, .code = code, .slices = slices, .split_k = 1, .dst_stride = k, .col_off = 0, .src_stride = src_stride, .has_si = @intFromBool(sign_in != null), .flags = 1, .clamp_scale = clamp_scale };
     e.setPipeline(p.rot128_encode_dec);
     e.setBuffer(src.buf, src.off, 0);
     e.setBuffer(si.buf, si.off, 1);
@@ -68,7 +68,7 @@ pub fn encodeWideRotEncDec(
         .m = rows,
         .n = 0,
         .k = k,
-        .code = if (sign_in == null or k == 1536) 9 else 12,
+        .code = 12,
         .slices = slices,
         .split_k = 1,
         .dst_stride = k,

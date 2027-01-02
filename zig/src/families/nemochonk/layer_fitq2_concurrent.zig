@@ -83,8 +83,8 @@ fn finishWoAndMoeTail(
     } else {
         x.k.wideWriteReadFast(e, sc.ref("streams"), sc.ref("m_out"), null, ffn_norm, sc.ref("x_ffn"), null, null, sc.ref("x_ffn_aux"), null, wide_args);
         sync(e);
-        ex.encodeRotEncDec(e, sc.ref("x_ffn"), fm.shared_w1.sign_in, rows, H, H, 0.0, sl, es);
-        ex.encodeRotEncDec(e, es_m.tmp_gu, null, pairs, fm.routed.inter, fm.routed.inter, 0.0, sl, es_dn);
+        ex.encodeRotEncDec(e, sc.ref("x_ffn"), fm.shared_w1.sign_in, rows, H, H, fm.shared_w1.code, 0.0, sl, es);
+        ex.encodeRotEncDec(e, es_m.tmp_gu, null, pairs, fm.routed.inter, fm.routed.inter, fm.routed.code, 0.0, sl, es_dn);
         sync(e);
     }
 
@@ -100,7 +100,7 @@ fn finishWoAndMoeTail(
     sync(e);
 
     // Wave G: 512-thr rot128_enc(sh_act, cr2 -> es) || 512-thr combine_norm_enc(xp_out -> es_m)
-    ex.encodeRotEncDec(e, sh_ch, fm.shared_w2.sign_in, rows, c.moe_inter, c.moe_inter, c.clamp_scale, sl, es);
+    ex.encodeRotEncDec(e, sh_ch, fm.shared_w2.sign_in, rows, c.moe_inter, c.moe_inter, fm.shared_w2.code, c.clamp_scale, sl, es);
     ex.encodeCombineNormEncDec(e, sc.ref("xp_out"), tw_ch, mw.expert_norm, fm.up_proj.sign_in, rows, c.latent, c.topk, c.norm_eps, sl, es_m);
     sync(e);
 
@@ -151,8 +151,8 @@ pub fn runGdpMoeConcurrent(
     ex.bf16DenseExact(e, sc.ref("x_mixer"), g.db_bf16.?.w, sc.ref("qkvg"), d_off, false, rows, H, c.gdp_heads, H, qkvg_stride);
     ex.bf16DenseExact(e, sc.ref("x_mixer"), g.wo.w, sc.ref("qkvg"), b_off, false, rows, H, c.gdp_heads * c.gdp_householder, H, qkvg_stride);
     ex.bf16DenseExact(e, sc.ref("x_shortcut"), mw.gate.w, sc.ref("rlogits"), 0, true, rows, H, c.experts, H, c.experts);
-    ex.encodeRotEncDec(e, sc.ref("x_mixer"), gw.wq.sign_in, rows, H, H, 0.0, sl, es);
-    ex.encodeRotEncDec(e, sc.ref("x_shortcut"), fm.down_proj.sign_in, rows, H, H, 0.0, sl, es_m);
+    ex.encodeRotEncDec(e, sc.ref("x_mixer"), gw.wq.sign_in, rows, H, H, gw.wq.code, 0.0, sl, es);
+    ex.encodeRotEncDec(e, sc.ref("x_shortcut"), fm.down_proj.sign_in, rows, H, H, fm.down_proj.code, 0.0, sl, es_m);
     sync(e);
 
     // Wave 2: routeTopk || ALL 5 GEMVs (wq, wk, wv, wo_gate on es + down_proj on es_m)
@@ -184,13 +184,13 @@ pub fn runGdpMoeConcurrent(
     } else {
         x.k.gdpDec(e, sc.ref("qkvg"), sc.ref("gdp_y"), sc.ref("gseg"), sc.nseg, x.st.gdpState(gdp_idx), layer.gdpWeightsOf(g), layer.gdpDecArgs(c, x.st.limits.log_rows));
     }
-    ex.encodeRotEncDec(e, sc.ref("lat_in"), fm.routed.shared_gu_sign_in, rows, c.latent, c.latent, 0.0, sl, es_m);
+    ex.encodeRotEncDec(e, sc.ref("lat_in"), fm.routed.shared_gu_sign_in, rows, c.latent, c.latent, fm.routed.code, 0.0, sl, es_m);
     sync(e);
 
     // Wave 5: rot128_enc(gdp_y -> es) || moe GU GEMV (es_m)
     const pairs = rows * c.topk;
     const a_g = kf_ex.ExactArgs{ .m = pairs, .n = fm.routed.inter, .k = fm.routed.latent, .code = 9, .slices = sl, .split_k = kf_ex.ExactPipelines.pickMoeSplitK(fm.routed.inter, fm.routed.latent), .dst_stride = fm.routed.inter, .col_off = 0, .top_k = c.topk, .num_experts = fm.routed.experts, .flags = 8 };
-    ex.encodeRotEncDec(e, sc.ref("gdp_y"), gw.wo.sign_in, rows, c.gdpOutDim(), c.gdpOutDim(), 0.0, sl, es);
+    ex.encodeRotEncDec(e, sc.ref("gdp_y"), gw.wo.sign_in, rows, c.gdpOutDim(), c.gdpOutDim(), gw.wo.code, 0.0, sl, es);
     ex.encodeMoeDecGemv(e, &fm.routed, fm.routed.gu_descs, sc.ref("tids"), es_m.tmp_gu, a_g, es_m);
     sync(e);
 
@@ -257,8 +257,8 @@ pub fn runDsaMoeConcurrent(
         ex.bf16DenseExact(e, sc.ref("x_mixer"), ix.weights_proj.w, sc.ref("ix_w"), 0, false, rows, H, c.ix_heads, H, c.ix_heads);
     };
     ex.bf16DenseExact(e, sc.ref("x_shortcut"), mw.gate.w, sc.ref("rlogits"), 0, true, rows, H, c.experts, H, c.experts);
-    ex.encodeRotEncDec(e, sc.ref("x_mixer"), dw.wq.sign_in, rows, H, H, 0.0, sl, es);
-    ex.encodeRotEncDec(e, sc.ref("x_shortcut"), fm.down_proj.sign_in, rows, H, H, 0.0, sl, es_m);
+    ex.encodeRotEncDec(e, sc.ref("x_mixer"), dw.wq.sign_in, rows, H, H, dw.wq.code, 0.0, sl, es);
+    ex.encodeRotEncDec(e, sc.ref("x_shortcut"), fm.down_proj.sign_in, rows, H, H, fm.down_proj.code, 0.0, sl, es_m);
     sync(e);
 
     // Wave 2: routeTopk || ALL 4 GEMVs (Q, K, V on es + down_proj on es_m)
@@ -286,9 +286,9 @@ pub fn runDsaMoeConcurrent(
     const ln_w = if (d.indexer) |*ix| ix.k_norm_w else sc.ref("dsa_qkv");
     const ln_b = if (d.indexer) |*ix| ix.k_norm_b else sc.ref("dsa_qkv");
     k.dsaKvIxWrite(e, sc.ref("dsa_qkv"), .{ .buf = kv_cache }, ln_w, ln_b, .{ .buf = ix_cache }, mrows, dsa_args);
-    ex.encodeRotEncDec(e, sc.ref("lat_in"), fm.routed.shared_gu_sign_in, rows, c.latent, c.latent, 0.0, sl, es_m);
+    ex.encodeRotEncDec(e, sc.ref("lat_in"), fm.routed.shared_gu_sign_in, rows, c.latent, c.latent, fm.routed.code, 0.0, sl, es_m);
     if (d.indexer != null and sparse_active) {
-        ex.encodeRotEncDec(e, sc.ref("ix_qn"), dw.ix_wq_b.?.sign_in, rows, H, H, 0.0, sl, es);
+        ex.encodeRotEncDec(e, sc.ref("ix_qn"), dw.ix_wq_b.?.sign_in, rows, H, H, dw.ix_wq_b.?.code, 0.0, sl, es);
     }
     sync(e);
 
@@ -326,7 +326,7 @@ pub fn runDsaMoeConcurrent(
         k.dsaMqaMerge(e, sc.ref("dsa_partial"), sc.ref("dsa_y"), dsa_args);
     }
     sync(e);
-    ex.encodeRotEncDec(e, sc.ref("dsa_y"), dw.wo.sign_in, rows, c.dsaOutDim(), c.dsaOutDim(), 0.0, sl, es);
+    ex.encodeRotEncDec(e, sc.ref("dsa_y"), dw.wo.sign_in, rows, c.dsaOutDim(), c.dsaOutDim(), dw.wo.code, 0.0, sl, es);
     sync(e);
     finishWoAndMoeTail(ex, x, e, fm, mw, dw.wo, attn_conn, ffn_conn, ffn_norm, rows, es, es_m);
 }

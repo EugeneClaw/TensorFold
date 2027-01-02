@@ -282,7 +282,7 @@ inline void nc_fq2e_dense_dec_impl(
         if (cnt != 0u) acc += long(a0) + (long(a1) << sh3) + (long(a2) << (sh3 * 2u));
       }
     }
-    if (split_k == 1u) {
+    if (split_k == 1u && (a.flags & 32u) == 0u) {
       if (rm.pad != 0u) Yi64[ulong(m) * a.n + col] = 2l * (acc - long(CF) * rm.sum_x) - (HC != 0u ? rm.sum_x : 0l);
       else nc_fq2e_store_out(Y, ulong(m) * a.dst_stride + a.col_off + col, nc_fq2e_round_i64(acc, rm.sum_x, rm.e_cut, CODE, S[col]), so, col, a.has_so, a.out_f32, a.flags);
     } else {

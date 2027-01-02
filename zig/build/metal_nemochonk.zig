@@ -142,7 +142,7 @@ pub fn hostSteps(b: *std.Build, engine: *std.Build.Module, all: *std.Build.Step)
         });
         const ref_run = b.addRunArtifact(b.addTest(.{
             .root_module = ref_root,
-            .filters = &.{ "FITQ2 fixture tile spans are whole tiles and byte-exact", "FITQ2 FWHT-128 kernel form applies the unnormalised 1/128 twice" },
+            .filters = &.{ "FITQ2 fixture tile spans are whole tiles and byte-exact", "FITQ2 FWHT-128 kernel form applies the unnormalised 1/128 twice", "FITQ2 decode 3-limb sh3 radix round-trips span > 30 across dense and MoE" },
         }));
         ref_run.setCwd(b.path("."));
         step.dependOn(&ref_run.step);

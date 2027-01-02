@@ -269,6 +269,7 @@ void nc_fq2e_moe_dec_fq3p5(
       if (cnt != 0u) acc += long(alo) + (long(ahi) << 16);
     } else {
       const device short4* gm = reinterpret_cast<const device short4*>(Xmid) + ulong(x_row) * k_vec;
+      const uint limb_sh = (a.k <= 7168u) ? 15u : 13u;
       int a0 = 0, a1 = 0, a2 = 0; uint cnt = 0u;
       for (uint kt = kt0; kt < kt1; ++kt) {
         uint nhi = 0u, nlo = 0u, npp = 0u, nfa = 0u, nfb = 0u, nfc = 0u, u0, u1, u2, u3;
@@ -290,13 +291,13 @@ void nc_fq2e_moe_dec_fq3p5(
         a0 += int(b3.x)*int(l3.x)+int(b3.y)*int(l3.y)+int(b3.z)*int(l3.z)+int(b3.w)*int(l3.w);
         a1 += int(b3.x)*int(m3.x)+int(b3.y)*int(m3.y)+int(b3.z)*int(m3.z)+int(b3.w)*int(m3.w);
         a2 += int(b3.x)*int(h3.x)+int(b3.y)*int(h3.y)+int(b3.z)*int(h3.z)+int(b3.w)*int(h3.w);
-        if (++cnt == 16u) { acc += long(a0) + (long(a1) << 15) + (long(a2) << 30); a0 = 0; a1 = 0; a2 = 0; cnt = 0u; }
+        if (++cnt == 16u) { acc += long(a0) + (long(a1) << limb_sh) + (long(a2) << (limb_sh * 2u)); a0 = 0; a1 = 0; a2 = 0; cnt = 0u; }
         hi=nhi; lo=nlo; pp=npp; fa=nfa;
       }
-      if (cnt != 0u) acc += long(a0) + (long(a1) << 15) + (long(a2) << 30);
+      if (cnt != 0u) acc += long(a0) + (long(a1) << limb_sh) + (long(a2) << (limb_sh * 2u));
     }
   }
-  if (split_k == 1u) {
+  if (split_k == 1u && (a.flags & 32u) == 0u) {
     if (rm.pad != 0u) Yi64[ulong(pair) * a.n + col] = 2l * (acc - 21l * rm.sum_x);
     else nc_fq2e_store_out(reinterpret_cast<device uchar*>(Y), ulong(pair) * a.n + col, nc_fq2e_round_i64(acc, rm.sum_x, rm.e_cut, 9u, S[col]), so, col, a.has_so, a.out_f32, a.flags);
   } else {

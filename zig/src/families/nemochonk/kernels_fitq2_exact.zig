@@ -346,6 +346,14 @@ pub const ExactPipelines = struct {
         sync(e);
     }
 
+    pub fn denseCap(p: *const ExactPipelines) u32 {
+        return if (p.nax_fq5_s4 == null) max_decode_rows else chunk_cap;
+    }
+
+    pub fn moeCap(p: *const ExactPipelines) u32 {
+        return if (p.nax_fq5_s4 == null or p.moe_nax_32_s4 == null) max_decode_rows else chunk_cap;
+    }
+
     pub fn prepDense(
         p: *const ExactPipelines,
         e: mtl.ComputeEncoder,
@@ -354,6 +362,7 @@ pub const ExactPipelines = struct {
         rows: u32,
         src_stride: u32,
         k: u32,
+        code: u32,
         clamp_scale: f32,
         slices: u32,
         for_decode: bool,
@@ -364,7 +373,7 @@ pub const ExactPipelines = struct {
             .m = rows,
             .n = 0,
             .k = k,
-            .code = 12,
+            .code = code,
             .slices = slices,
             .split_k = 1,
             .dst_stride = k,
@@ -440,7 +449,7 @@ pub const ExactPipelines = struct {
             .col_off = if (do_rot_out) 0 else col_off,
             .has_so = if (do_rot_out) 0 else @intFromBool(w.out_signs != null),
             .out_f32 = if (do_rot_out) 1 else @intFromBool(out_f32),
-            .flags = if (do_rot_out) 16 else 0,
+            .flags = (if (do_rot_out) @as(u32, 16) else 0) | (if (!for_nax) @as(u32, 32) else 0),
         };
         const ao = ExactArgs{
             .m = rows,
@@ -474,40 +483,22 @@ pub const ExactPipelines = struct {
             e.setBuffer(es.xmid.buf, es.xmid.off, 11);
             e.dispatchGroups(mtl.Size.of((w.n + 31) / 32, sk, 1), mtl.Size.of(32, 1, 1));
             sync(e);
-            if (sk > 1) {
-                const ao_r = ExactArgs{ .m = rows, .n = w.n, .k = w.k, .code = w.code, .slices = slices, .split_k = sk, .dst_stride = y_stride, .col_off = col_off, .has_so = @intFromBool(w.out_signs != null), .out_f32 = @intFromBool(out_f32) };
-                if (do_rot_out) {
-                    e.setPipeline(p.dense_reduce_sk_rot128_inline);
-                    e.setBuffer(es.partial.buf, es.partial.off, 0);
-                    e.setBuffer(w.s_row.buf, w.s_row.off, 1);
-                    e.setBuffer(so.buf, so.off, 2);
-                    e.setBuffer(es.meta.buf, es.meta.off, 3);
-                    e.setBuffer(dst.buf, dst.off, 4);
-                    e.setValue(ao_r, 5);
-                    e.setBuffer(w.streams.buf, w.streams.off, 6);
-                    e.setBuffer(es.x_fb.buf, es.x_fb.off, 7);
-                    e.setBuffer(es.peel_list.buf, es.peel_list.off, 8);
-                    e.setBuffer(es.peel_meta.buf, es.peel_meta.off, 9);
-                    e.setBuffer(es.xi.buf, es.xi.off, 10);
-                    e.dispatchGroups(mtl.Size.of(w.n >> 7, rows, 1), mtl.Size.of(128, 1, 1));
-                } else {
-                    e.setPipeline(p.dense_reduce_sk_inline);
-                    e.setBuffer(es.partial.buf, es.partial.off, 0);
-                    e.setBuffer(w.s_row.buf, w.s_row.off, 1);
-                    e.setBuffer(so.buf, so.off, 2);
-                    e.setBuffer(es.meta.buf, es.meta.off, 3);
-                    e.setBuffer(dst.buf, dst.off, 4);
-                    e.setValue(ao_r, 5);
-                    e.setBuffer(w.streams.buf, w.streams.off, 6);
-                    e.setBuffer(es.x_fb.buf, es.x_fb.off, 7);
-                    e.setBuffer(es.peel_list.buf, es.peel_list.off, 8);
-                    e.setBuffer(es.peel_meta.buf, es.peel_meta.off, 9);
-                    e.setBuffer(es.xi.buf, es.xi.off, 10);
-                    e.dispatchThreads(mtl.Size.of(@as(usize, rows) * w.n, 1, 1), mtl.Size.of(128, 1, 1));
-                }
-                sync(e);
-                return;
-            }
+            const ao_r = ExactArgs{ .m = rows, .n = w.n, .k = w.k, .code = w.code, .slices = slices, .split_k = sk, .dst_stride = y_stride, .col_off = col_off, .has_so = @intFromBool(w.out_signs != null), .out_f32 = @intFromBool(out_f32) };
+            e.setPipeline(if (do_rot_out) p.dense_reduce_sk_rot128_inline else p.dense_reduce_sk_inline);
+            e.setBuffer(es.partial.buf, es.partial.off, 0);
+            e.setBuffer(w.s_row.buf, w.s_row.off, 1);
+            e.setBuffer(so.buf, so.off, 2);
+            e.setBuffer(es.meta.buf, es.meta.off, 3);
+            e.setBuffer(dst.buf, dst.off, 4);
+            e.setValue(ao_r, 5);
+            e.setBuffer(w.streams.buf, w.streams.off, 6);
+            e.setBuffer(es.x_fb.buf, es.x_fb.off, 7);
+            e.setBuffer(es.peel_list.buf, es.peel_list.off, 8);
+            e.setBuffer(es.peel_meta.buf, es.peel_meta.off, 9);
+            e.setBuffer(es.xi.buf, es.xi.off, 10);
+            if (do_rot_out) e.dispatchGroups(mtl.Size.of(w.n >> 7, rows, 1), mtl.Size.of(128, 1, 1)) else e.dispatchThreads(mtl.Size.of(@as(usize, rows) * w.n, 1, 1), mtl.Size.of(128, 1, 1));
+            sync(e);
+            return;
         }
         e.setPipeline(p.apply_peel_dense);
         e.setBuffer(w.streams.buf, w.streams.off, 0);
@@ -540,14 +531,6 @@ pub const ExactPipelines = struct {
                 e.setValue(ao, 3);
                 e.setBuffer(es.meta.buf, es.meta.off, 4);
                 e.dispatchGroups(mtl.Size.of(((w.n >> 7) + 3) / 4, rows, 1), mtl.Size.of(128, 1, 1));
-            } else if (!for_nax and sk > 1) {
-                e.setPipeline(p.rot128_out_dirty);
-                e.setBuffer(es.y_raw.buf, es.y_raw.off, 0);
-                e.setBuffer(so.buf, so.off, 1);
-                e.setBuffer(dst.buf, dst.off, 2);
-                e.setValue(ao, 3);
-                e.setBuffer(es.meta.buf, es.meta.off, 4);
-                e.dispatchIndirect(es.ind.buf, es.ind.off + 64, mtl.Size.of(128, 1, 1));
             } else {
                 e.setPipeline(p.rot128_out);
                 e.setBuffer(es.y_raw.buf, es.y_raw.off, 0);
@@ -578,11 +561,11 @@ pub const ExactPipelines = struct {
         const out_sz: usize = if (out_f32) 4 else 2;
         var r0: u32 = 0;
         while (r0 < rows) {
-            const ch = @min(chunk_cap, rows - r0);
+            const ch = @min(p.denseCap(), rows - r0);
             const x_ch = src.at(@as(usize, r0) * src_stride * 2);
             const y_ch = dst.at(@as(usize, r0) * y_stride * out_sz);
             const for_dec = (ch <= max_decode_rows) or (p.nax_fq5_s4 == null);
-            p.prepDense(e, x_ch, w.sign_in, ch, src_stride, w.k, clamp_scale, slices, for_dec, es);
+            p.prepDense(e, x_ch, w.sign_in, ch, src_stride, w.k, w.code, clamp_scale, slices, for_dec, es);
             p.denseEncoded(e, w, y_ch, ch, y_stride, col_off, out_f32, slices, es);
             r0 += ch;
         }

@@ -503,6 +503,42 @@ test "FITQ2 FWHT-128 kernel form applies the unnormalised 1/128 twice" {
     for (x, z) |a, b| try t.expectEqual(a * 0.0078125, b);
 }
 
+test "FITQ2 decode 3-limb sh3 radix round-trips span > 30 across dense and MoE" {
+    const t = std.testing;
+    const Case = struct { code: u32, k: u32, max_sp3: u6, sh3: u6 };
+    const cases = [_]Case{
+        .{ .code = 9, .k = 1536, .max_sp3 = 43, .sh3 = 15 },
+        .{ .code = 9, .k = 7168, .max_sp3 = 43, .sh3 = 15 },
+        .{ .code = 9, .k = 8192, .max_sp3 = 37, .sh3 = 13 },
+        .{ .code = 12, .k = 5632, .max_sp3 = 40, .sh3 = 14 },
+        .{ .code = 14, .k = 22528, .max_sp3 = 37, .sh3 = 13 },
+    };
+    for (cases) |c| {
+        const sh3: u6 = if (c.k <= 7168) (if (c.code == 9) 15 else 14) else 13;
+        try t.expectEqual(c.sh3, sh3);
+        const h: i64 = @as(i64, 1) << (sh3 - 1);
+        const m: i64 = (@as(i64, 1) << sh3) - 1;
+        const max_xi: i64 = (@as(i64, 1) << (c.max_sp3 + 1)) - 1;
+        for ([_]i64{ max_xi, -max_xi, (@as(i64, 1) << 31) + 7, -(@as(i64, 1) << 36) - 19 }) |xi| {
+            const x0 = ((xi + h) & m) - h;
+            const t1 = (xi - x0) >> sh3;
+            const x1 = ((t1 + h) & m) - h;
+            const x2 = (t1 - x1) >> sh3;
+            try t.expect(x0 >= std.math.minInt(i16) and x0 <= std.math.maxInt(i16));
+            try t.expect(x1 >= std.math.minInt(i16) and x1 <= std.math.maxInt(i16));
+            try t.expect(x2 >= std.math.minInt(i16) and x2 <= std.math.maxInt(i16));
+            try t.expectEqual(xi, x0 + (x1 << sh3) + (x2 << (sh3 * 2)));
+        }
+        if (c.code == 9 and c.k <= 7168) {
+            const x0 = ((max_xi + h) & m) - h;
+            const t1 = (max_xi - x0) >> sh3;
+            const x1 = ((t1 + h) & m) - h;
+            const x2 = (t1 - x1) >> sh3;
+            try t.expect(max_xi != x0 + (x1 << 14) + (x2 << 28));
+        }
+    }
+}
+
 /// Decodes the packed record once to its canonical original-basis FP32 weights.
 pub fn decodeOriginalWeights(a: std.mem.Allocator, fx: *const PackedDense) ![]f32 {
     const spec = (@as(fitq.Code2, @fromBackingInt(@intCast(@as(u8, @intCast(fx.code)))))).spec();
